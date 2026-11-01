@@ -70,7 +70,9 @@ TABLES = [
     ),
 ]
 
-
+# TODO: 1. Configurable timeouts
+#       2. Temporary file + atomic replacement
+#       3. Exception handling and cleanup
 async def download(url: str, dest: Path, last_etag: str | None):
     """Stream the zip to disk. Returns (sha256, etag), or None if the server says 304."""
     headers = {"If-None-Match": last_etag} if last_etag else {}
