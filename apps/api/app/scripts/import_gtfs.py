@@ -81,6 +81,7 @@ async def download(url: str, dest: Path, last_etag: str | None):
         async with client.stream("GET", url, headers=headers) as resp:
             if resp.status_code == 304:
                 return None
+            
             resp.raise_for_status()
             with open(dest, "wb") as f:
                 async for chunk in resp.aiter_bytes(1 << 20):
@@ -88,19 +89,23 @@ async def download(url: str, dest: Path, last_etag: str | None):
                     sha.update(chunk)
             return sha.hexdigest(), resp.headers.get("etag")
 
-
+# TODO: Refactor hardcoded SQL queries for better maintainability.
 async def load(conn: asyncpg.Connection, data_dir: Path) -> None:
     await conn.execute("TRUNCATE gtfs_stop_times, gtfs_trips, gtfs_routes, gtfs_stops")
+
     for table, filename, columns, to_row in TABLES:
         start = time.time()
+
         await conn.copy_records_to_table(
             table,
             records=(to_row(r) for r in read_csv(data_dir / filename)),
             columns=columns,
         )
         count = await conn.fetchval(f"SELECT count(*) FROM {table}")
+
         if count == 0:  # raising inside the transaction rolls everything back
             raise RuntimeError(f"{table} is empty after import, aborting")
+        
         print(f"{table}: {count:,} rows in {time.time() - start:.1f}s")
 
 
@@ -108,7 +113,7 @@ async def main(force: bool, local: str | None) -> None:
     dsn = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
     conn = await asyncpg.connect(dsn)
     try:
-        with tempfile.TemporaryDirectory() as tmp:  # deleted automatically on exit
+        with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
 
             if local:
@@ -123,11 +128,13 @@ async def main(force: bool, local: str | None) -> None:
                 last_etag = last["etag"] if same_source and not force else None
 
                 print(f"Downloading {source} ...")
+
                 zip_path = tmp_dir / "gtfs.zip"
                 result = await download(source, zip_path, last_etag)
                 if result is None:
                     print("Server says the file is unchanged. Nothing to do.")
                     return
+                
                 sha, etag = result
 
                 if same_source and last["sha256"] == sha and not force:
@@ -142,7 +149,7 @@ async def main(force: bool, local: str | None) -> None:
                     for name in NEEDED_FILES:
                         zf.extract(name, data_dir)
 
-            async with conn.transaction():  # all-or-nothing
+            async with conn.transaction():
                 await load(conn, data_dir)
                 await conn.execute(
                     "INSERT INTO gtfs_imports (source_url, sha256, etag) VALUES ($1, $2, $3)",
