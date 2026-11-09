@@ -18,10 +18,12 @@ async def resolve_stop(session: AsyncSession, ref: str) -> GtfsStop:
     """Accept either a stop_id or a stop_code and return the stop."""
     ref = ref.strip()
 
-    stop = await session.get(GtfsStop, ref)  # exact stop_id match first
+    # Look up the stop by its primary key (stop_id)
+    stop = await session.get(GtfsStop, ref)
     if stop is not None:
         return stop
 
+    # Fall back to searching by stop_code
     result = await session.execute(select(GtfsStop).where(GtfsStop.stop_code == ref))
     matches = result.scalars().all()
     if not matches:
