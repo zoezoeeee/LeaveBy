@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     database_url: str
     nta_api_key: str = ""
     gtfs_url: str = "https://www.transportforireland.ie/transitData/Data/GTFS_Realtime.zip"
+    nta_trip_updates_url: str = "https://api.nationaltransport.ie/gtfsr/v2/TripUpdates"
 
 
 settings = Settings()

@@ -1,4 +1,5 @@
 from pydantic import BaseModel, ConfigDict
+from datetime import datetime
 
 class StopOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -14,4 +15,23 @@ class LineOut(BaseModel):
     line: str
     direction_id: int | None
     headsign: str | None
-    trips: int              
+    trips: int
+
+class ArrivalOut(BaseModel):
+    trip_id: str
+    line: str
+    headsign: str | None
+    stops_away: int            # 0 = your stop is the bus's next stop
+    minutes_away: int
+    expected_time: datetime
+    scheduled_time: datetime
+    delay_seconds: int | None  # positive = late
+
+
+class ArrivalsOut(BaseModel):
+    origin: StopOut
+    dest: StopOut
+    updated_at: datetime       # when the live feed was fetched
+    stale: bool                # true if the live feed couldn't be refreshed and old data is shown
+    matched_live_trips: int    # diagnostic: how many candidate trips are in the live feed right now
+    arrivals: list[ArrivalOut]              
