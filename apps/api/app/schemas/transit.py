@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 
@@ -17,6 +18,13 @@ class LineOut(BaseModel):
     headsign: str | None
     trips: int
 
+class BusPositionOut(BaseModel):
+    latitude: float
+    longitude: float
+    source: Literal["gps", "next_stop"]
+    bearing: float | None
+    reported_at: datetime | None
+
 class ArrivalOut(BaseModel):
     trip_id: str
     line: str
@@ -26,6 +34,7 @@ class ArrivalOut(BaseModel):
     expected_time: datetime
     scheduled_time: datetime
     delay_seconds: int | None  # positive = late
+    bus_position: BusPositionOut | None
 
 
 class ArrivalsOut(BaseModel):

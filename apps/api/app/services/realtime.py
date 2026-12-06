@@ -1,12 +1,14 @@
-"""Fetch and cache the NTA GTFS-Realtime TripUpdates feed.
+"""Fetch and cache NTA GTFS-Realtime feeds (TripUpdates and Vehicles).
 
 NTA's fair-use policy limits each API key to roughly one request per minute,
-so the parsed feed is cached in memory for 60 seconds and shared by all requests.
+so each parsed feed is cached in memory for 60 seconds and shared by all requests.
 """
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 from google.protobuf.message import DecodeError
@@ -29,8 +31,8 @@ class RealtimeUnavailable(Exception):
 class StopUpdate:
     stop_sequence: int | None
     stop_id: str | None
-    arrival_time: int | None      # absolute epoch seconds, if the feed gives one
-    arrival_delay: int | None     # seconds relative to the timetable
+    arrival_time: int | None
+    arrival_delay: int | None
     departure_time: int | None
     departure_delay: int | None
     skipped: bool
@@ -40,21 +42,29 @@ class StopUpdate:
 class TripRealtime:
     trip_id: str
     route_id: str | None
-    start_date: str | None        # "YYYYMMDD" service date
+    start_date: str | None
     cancelled: bool
     updates: list[StopUpdate] = field(default_factory=list)
 
 
 @dataclass
+class VehiclePosition:
+    trip_id: str
+    latitude: float
+    longitude: float
+    bearing: float | None
+    timestamp: int | None  # epoch seconds when the position was measured
+
+
+@dataclass
 class Snapshot:
-    trips: dict[str, TripRealtime]
+    items: dict[str, Any]
     fetched_at: datetime
     fetched_mono: float
 
-
-_snapshot: Snapshot | None = None
-_next_attempt_mono = 0.0
-_lock = asyncio.Lock()
+    @property
+    def trips(self) -> dict[str, TripRealtime]:  # kept for existing callers
+        return self.items
 
 
 def _opt(msg, name: str):
@@ -64,7 +74,7 @@ def _opt(msg, name: str):
     return getattr(msg, name)
 
 
-def _parse(feed: gtfs_realtime_pb2.FeedMessage) -> dict[str, TripRealtime]:
+def _parse_trips(feed: gtfs_realtime_pb2.FeedMessage) -> dict[str, TripRealtime]:
     trips: dict[str, TripRealtime] = {}
     for entity in feed.entity:
         if not entity.HasField("trip_update"):
@@ -98,15 +108,30 @@ def _parse(feed: gtfs_realtime_pb2.FeedMessage) -> dict[str, TripRealtime]:
     return trips
 
 
-async def _fetch_feed() -> gtfs_realtime_pb2.FeedMessage:
+def _parse_vehicles(feed: gtfs_realtime_pb2.FeedMessage) -> dict[str, VehiclePosition]:
+    vehicles: dict[str, VehiclePosition] = {}
+    for entity in feed.entity:
+        if not entity.HasField("vehicle"):
+            continue
+        v = entity.vehicle
+        if not v.HasField("position") or not v.HasField("trip") or not v.trip.trip_id:
+            continue
+        vehicles[v.trip.trip_id] = VehiclePosition(
+            trip_id=v.trip.trip_id,
+            latitude=v.position.latitude,
+            longitude=v.position.longitude,
+            bearing=_opt(v.position, "bearing"),
+            timestamp=_opt(v, "timestamp"),
+        )
+    return vehicles
+
+
+async def fetch_feed(url: str) -> gtfs_realtime_pb2.FeedMessage:
     if not settings.nta_api_key:
         raise RealtimeUnavailable("NTA_API_KEY is not set in .env")
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                settings.nta_trip_updates_url,
-                headers={"x-api-key": settings.nta_api_key},
-            )
+            resp = await client.get(url, headers={"x-api-key": settings.nta_api_key})
     except httpx.HTTPError as e:
         raise RealtimeUnavailable(
             f"Could not reach the NTA realtime API ({e.__class__.__name__})"
@@ -129,30 +154,57 @@ async def _fetch_feed() -> gtfs_realtime_pb2.FeedMessage:
     return feed
 
 
+class FeedCache:
+    """One cached, rate-limit-friendly view of a single realtime feed."""
+
+    def __init__(
+        self,
+        url: Callable[[], str],
+        parse: Callable[[gtfs_realtime_pb2.FeedMessage], dict[str, Any]],
+    ) -> None:
+        self._url = url
+        self._parse = parse
+        self._snapshot: Snapshot | None = None
+        self._next_attempt = 0.0
+        self._lock = asyncio.Lock()
+
+    async def get(self) -> tuple[Snapshot, bool]:
+        """Return (snapshot, stale). Serves the cache for 60s; falls back to old data on failure."""
+        async with self._lock:  # only one request refreshes the feed, the rest wait and reuse it
+            now = time.monotonic()
+
+            if self._snapshot and now - self._snapshot.fetched_mono < CACHE_TTL_SECONDS:
+                return self._snapshot, False
+
+            if now < self._next_attempt:  # recently failed: don't hammer NTA
+                if self._snapshot:
+                    return self._snapshot, True
+                raise RealtimeUnavailable("NTA realtime feed is temporarily unavailable, retry shortly")
+
+            try:
+                feed = await fetch_feed(self._url())
+            except RealtimeUnavailable:
+                self._next_attempt = now + RETRY_BACKOFF_SECONDS
+                if self._snapshot:
+                    return self._snapshot, True
+                raise
+
+            self._snapshot = Snapshot(
+                items=self._parse(feed),
+                fetched_at=datetime.now(timezone.utc),
+                fetched_mono=time.monotonic(),
+            )
+            
+            return self._snapshot, False
+
+
+_trip_updates = FeedCache(lambda: settings.nta_trip_updates_url, _parse_trips)
+_vehicles = FeedCache(lambda: settings.nta_vehicles_url, _parse_vehicles)
+
+
 async def get_snapshot() -> tuple[Snapshot, bool]:
-    """Return (snapshot, stale). Serves the cache for 60s; falls back to old data on failure."""
-    global _snapshot, _next_attempt_mono
-    async with _lock:  # only one request refreshes the feed, the rest wait and reuse it
-        now = time.monotonic()
-        if _snapshot and now - _snapshot.fetched_mono < CACHE_TTL_SECONDS:
-            return _snapshot, False
+    return await _trip_updates.get()
 
-        if now < _next_attempt_mono:  # recently failed: don't hammer NTA
-            if _snapshot:
-                return _snapshot, True
-            raise RealtimeUnavailable("NTA realtime feed is temporarily unavailable, retry shortly")
 
-        try:
-            feed = await _fetch_feed()
-        except RealtimeUnavailable:
-            _next_attempt_mono = now + RETRY_BACKOFF_SECONDS
-            if _snapshot:
-                return _snapshot, True
-            raise
-
-        _snapshot = Snapshot(
-            trips=_parse(feed),
-            fetched_at=datetime.now(timezone.utc),
-            fetched_mono=time.monotonic(),
-        )
-        return _snapshot, False
+async def get_vehicles() -> tuple[Snapshot, bool]:
+    return await _vehicles.get()
