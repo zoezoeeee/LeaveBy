@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, type Stop } from "./api";
+import { api, errorMessage, type Route, type RouteInput, type Stop } from "./api";
 
 function useDebounced<T>(value: T, ms = 300) {
   const [v, setV] = useState(value);
@@ -11,14 +11,16 @@ function useDebounced<T>(value: T, ms = 300) {
   return v;
 }
 
+type SelectedStop = Pick<Stop, "stop_id" | "stop_code" | "stop_name">;
+
 function StopPicker({
   label,
   value,
   onChange,
 }: {
   label: string;
-  value: Stop | null;
-  onChange: (s: Stop | null) => void;
+  value: SelectedStop | null;
+  onChange: (s: SelectedStop | null) => void;
 }) {
   const [text, setText] = useState("");
   const term = useDebounced(text.trim());
@@ -73,11 +75,27 @@ function StopPicker({
   );
 }
 
-export default function AddRoute({ onDone }: { onDone: () => void }) {
+export default function RouteForm({ route, onDone }: { route?: Route; onDone: () => void }) {
   const qc = useQueryClient();
-  const [origin, setOrigin] = useState<Stop | null>(null);
-  const [dest, setDest] = useState<Stop | null>(null);
-  const [name, setName] = useState("");
+  const [origin, setOrigin] = useState<SelectedStop | null>(
+    route
+      ? {
+          stop_id: route.origin_stop_id,
+          stop_code: route.origin_stop_code,
+          stop_name: route.origin_name,
+        }
+      : null,
+  );
+  const [dest, setDest] = useState<SelectedStop | null>(
+    route
+      ? {
+          stop_id: route.dest_stop_id,
+          stop_code: route.dest_stop_code,
+          stop_name: route.dest_name,
+        }
+      : null,
+  );
+  const [name, setName] = useState(route?.name ?? "");
 
   const sameStop = !!origin && !!dest && origin.stop_id === dest.stop_id;
   const lines = useQuery({
@@ -86,15 +104,16 @@ export default function AddRoute({ onDone }: { onDone: () => void }) {
     enabled: !!origin && !!dest && !sameStop,
   });
   const save = useMutation({
-    mutationFn: () =>
-      api.createRoute({
-        name: name.trim(),
-        origin: origin!.stop_id,
-        dest: dest!.stop_id,
-      }),
-    onSuccess: async () => {
+    mutationFn: (body: RouteInput) =>
+      route ? api.updateRoute(route.id, body) : api.createRoute(body),
+    onSuccess: async (saved) => {
+      if (route) {
+        await qc.cancelQueries({ queryKey: ["routes"] });
+        qc.setQueryData<Route[]>(["routes"], (routes) =>
+          routes?.map((item) => (item.id === saved.id ? saved : item)),
+        );
+      }
       await qc.invalidateQueries({ queryKey: ["routes"] });
-      onDone();
     },
   });
 
@@ -102,6 +121,7 @@ export default function AddRoute({ onDone }: { onDone: () => void }) {
   const canSave =
     !!origin &&
     !!dest &&
+    !sameStop &&
     hasService &&
     name.trim().length > 0 &&
     !save.isPending;
@@ -110,14 +130,21 @@ export default function AddRoute({ onDone }: { onDone: () => void }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSave) save.mutate();
+        if (canSave && origin && dest) {
+          save.mutate(
+            { name: name.trim(), origin: origin.stop_id, dest: dest.stop_id },
+            { onSuccess: onDone },
+          );
+        }
       }}
     >
+      {route && <h2 className="field">Edit route</h2>}
       <StopPicker label="Board at" value={origin} onChange={setOrigin} />
       <StopPicker label="Get off at" value={dest} onChange={setDest} />
 
       {sameStop && <p className="error">Pick two different stops.</p>}
       {lines.isFetching && <p className="muted">Checking for a direct bus…</p>}
+      {lines.isError && <p className="error">{errorMessage(lines.error)}</p>}
       {lines.data && hasService && (
         <p>
           Direct bus:{" "}
@@ -148,7 +175,7 @@ export default function AddRoute({ onDone }: { onDone: () => void }) {
 
       {save.isError && <p className="error">{errorMessage(save.error)}</p>}
       <button className="primary" type="submit" disabled={!canSave}>
-        {save.isPending ? "Saving…" : "Save route"}
+        {save.isPending ? "Saving…" : route ? "Save changes" : "Save route"}
       </button>
     </form>
   );

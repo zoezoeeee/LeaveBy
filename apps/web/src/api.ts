@@ -26,6 +26,12 @@ export interface Route {
   lines: Line[];
 }
 
+export interface RouteInput {
+  name: string;
+  origin: string;
+  dest: string;
+}
+
 export interface BusPosition {
   latitude: number;
   longitude: number;
@@ -84,8 +90,10 @@ export const errorMessage = (e: unknown) =>
 const q = encodeURIComponent;
 export const api = {
   routes: () => request<Route[]>("/routes"),
-  createRoute: (body: { name: string; origin: string; dest: string }) =>
+  createRoute: (body: RouteInput) =>
     request<Route>("/routes", { method: "POST", body: JSON.stringify(body) }),
+  updateRoute: (id: number, body: RouteInput) =>
+    request<Route>(`/routes/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   deleteRoute: (id: number) =>
     request<void>(`/routes/${id}`, { method: "DELETE" }),
   arrivals: (id: number) => request<Arrivals>(`/routes/${id}/arrivals`),

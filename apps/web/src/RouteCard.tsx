@@ -36,11 +36,11 @@ function ArrivalRow({ a }: { a: Arrival }) {
   );
 }
 
-export default function RouteCard({ route }: { route: Route }) {
+export default function RouteCard({ route, onEdit }: { route: Route; onEdit: () => void }) {
   const qc = useQueryClient();
   const [showMap, setShowMap] = useState(false);
   const arrivals = useQuery({
-    queryKey: ["arrivals", route.id],
+    queryKey: ["arrivals", route.id, route.origin_stop_id, route.dest_stop_id],
     queryFn: () => api.arrivals(route.id),
     refetchInterval: 60_000, // matches the backend's 60s cache
   });
@@ -59,14 +59,25 @@ export default function RouteCard({ route }: { route: Route }) {
             {route.dest_stop_code}
           </p>
         </div>
-        <button
-          className="link danger"
-          onClick={() =>
-            window.confirm(`Delete "${route.name}"?`) && remove.mutate()
-          }
-        >
-          Delete
-        </button>
+        <div className="card-actions">
+          <button
+            type="button"
+            className="route-action"
+            onClick={onEdit}
+            aria-label={`Edit ${route.name}`}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="route-action danger"
+            onClick={() =>
+              window.confirm(`Delete "${route.name}"?`) && remove.mutate()
+            }
+          >
+            Delete
+          </button>
+        </div>
       </div>
 
       {arrivals.isPending && <p className="muted">Loading live times…</p>}

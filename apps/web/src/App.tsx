@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, errorMessage } from "./api";
+import { api, errorMessage, type Route } from "./api";
 import RouteCard from "./RouteCard";
-import AddRoute from "./AddRoute";
+import RouteForm from "./RouteForm";
 
-function Home({ onAdd }: { onAdd: () => void }) {
+function Home({ onAdd, onEdit }: { onAdd: () => void; onEdit: (route: Route) => void }) {
   const routes = useQuery({
     queryKey: ["routes"],
     queryFn: () => api.routes(),
@@ -25,26 +25,29 @@ function Home({ onAdd }: { onAdd: () => void }) {
   return (
     <>
       {routes.data.map((r) => (
-        <RouteCard key={r.id} route={r} />
+        <RouteCard key={r.id} route={r} onEdit={() => onEdit(r)} />
       ))}
     </>
   );
 }
 
 export default function App() {
-  const [adding, setAdding] = useState(false);
+  const [editor, setEditor] = useState<Route | "new" | null>(null);
   return (
     <div className="app">
       <header>
         <h1>LeaveBy</h1>
-        <button className="link" onClick={() => setAdding(!adding)}>
-          {adding ? "Cancel" : "+ Add route"}
+        <button className="link" onClick={() => setEditor(editor ? null : "new")}>
+          {editor ? "Cancel" : "+ Add route"}
         </button>
       </header>
-      {adding ? (
-        <AddRoute onDone={() => setAdding(false)} />
+      {editor ? (
+        <RouteForm
+          route={editor === "new" ? undefined : editor}
+          onDone={() => setEditor(null)}
+        />
       ) : (
-        <Home onAdd={() => setAdding(true)} />
+        <Home onAdd={() => setEditor("new")} onEdit={setEditor} />
       )}
     </div>
   );
