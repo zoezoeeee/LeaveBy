@@ -70,9 +70,6 @@ TABLES = [
     ),
 ]
 
-# TODO: 1. Configurable timeouts
-#       2. Temporary file + atomic replacement
-#       3. Exception handling and cleanup
 async def download(url: str, dest: Path, last_etag: str | None):
     """Stream the zip to disk. Returns (sha256, etag), or None if the server says 304."""
     headers = {"If-None-Match": last_etag} if last_etag else {}
@@ -90,23 +87,28 @@ async def download(url: str, dest: Path, last_etag: str | None):
             return sha.hexdigest(), resp.headers.get("etag")
 
 # TODO: Refactor hardcoded SQL queries for better maintainability.
-async def load(conn: asyncpg.Connection, data_dir: Path) -> None:
+async def load(conn: asyncpg.Connection, data_dir: Path) -> tuple[int, float]:
     await conn.execute("TRUNCATE gtfs_stop_times, gtfs_trips, gtfs_routes, gtfs_stops")
 
+    copy_metrics: dict[str, tuple[int, float]] = {}
     for table, filename, columns, to_row in TABLES:
-        start = time.time()
+        start = time.perf_counter()
 
-        await conn.copy_records_to_table(
+        status = await conn.copy_records_to_table(
             table,
             records=(to_row(r) for r in read_csv(data_dir / filename)),
             columns=columns,
         )
-        count = await conn.fetchval(f"SELECT count(*) FROM {table}")
+        elapsed = time.perf_counter() - start
+        count = int(status.split()[1])  # PostgreSQL returns "COPY <row count>".
 
         if count == 0:  # raising inside the transaction rolls everything back
             raise RuntimeError(f"{table} is empty after import, aborting")
-        
-        print(f"{table}: {count:,} rows in {time.time() - start:.1f}s")
+
+        copy_metrics[table] = count, elapsed
+        print(f"{table}: {count:,} rows in {elapsed:.1f}s")
+
+    return copy_metrics["gtfs_stop_times"]
 
 
 async def main(force: bool, local: str | None) -> None:
@@ -150,10 +152,14 @@ async def main(force: bool, local: str | None) -> None:
                         zf.extract(name, data_dir)
 
             async with conn.transaction():
-                await load(conn, data_dir)
+                stop_times_rows, stop_times_copy_seconds = await load(conn, data_dir)
                 await conn.execute(
-                    "INSERT INTO gtfs_imports (source_url, sha256, etag) VALUES ($1, $2, $3)",
-                    source, sha, etag,
+                    """
+                    INSERT INTO gtfs_imports (
+                        source_url, sha256, etag, stop_times_rows, stop_times_copy_seconds
+                    ) VALUES ($1, $2, $3, $4, $5)
+                    """,
+                    source, sha, etag, stop_times_rows, stop_times_copy_seconds,
                 )
             await conn.execute("ANALYZE")
             print("Import complete.")

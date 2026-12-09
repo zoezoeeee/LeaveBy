@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Index, Integer, String, func
+from sqlalchemy import BigInteger, DateTime, Double, Float, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -55,6 +55,8 @@ class GtfsImport(Base):
     source_url: Mapped[str] = mapped_column(String)
     sha256: Mapped[str] = mapped_column(String)
     etag: Mapped[str | None] = mapped_column(String)
+    stop_times_rows: Mapped[int | None] = mapped_column(BigInteger)
+    stop_times_copy_seconds: Mapped[float | None] = mapped_column(Double)
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
