@@ -39,6 +39,6 @@ export default defineConfig({
       workbox: { navigateFallbackDenylist: [/^\/api/] },
     }),
   ],
-  server: { proxy },
+  server: { port: 3000, strictPort: true, proxy },
   preview: { proxy, allowedHosts: [".trycloudflare.com"] },
 });
