@@ -159,7 +159,7 @@ class FeedCache:
 
     def __init__(
         self,
-        url: Callable[[], str],
+        url: str,
         parse: Callable[[gtfs_realtime_pb2.FeedMessage], dict[str, Any]],
     ) -> None:
         self._url = url
@@ -182,7 +182,7 @@ class FeedCache:
                 raise RealtimeUnavailable("NTA realtime feed is temporarily unavailable, retry shortly")
 
             try:
-                feed = await fetch_feed(self._url())
+                feed = await fetch_feed(self._url)
             except RealtimeUnavailable:
                 self._next_attempt = now + RETRY_BACKOFF_SECONDS
                 if self._snapshot:
@@ -198,8 +198,8 @@ class FeedCache:
             return self._snapshot, False
 
 
-_trip_updates = FeedCache(lambda: settings.nta_trip_updates_url, _parse_trips)
-_vehicles = FeedCache(lambda: settings.nta_vehicles_url, _parse_vehicles)
+_trip_updates = FeedCache(settings.nta_trip_updates_url, _parse_trips)
+_vehicles = FeedCache(settings.nta_vehicles_url, _parse_vehicles)
 
 
 async def get_snapshot() -> tuple[Snapshot, bool]:
